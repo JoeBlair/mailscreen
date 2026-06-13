@@ -112,6 +112,11 @@ _TEMPLATE = """<!DOCTYPE html>
 <body>
 <header><h1>📬 mailscreen dashboard</h1><div class="src">source: {source} &middot; {total} emails screened</div></header>
 <div class="wrap">
+  <div style="background:#fff8e1; border:1px solid #ffe082; border-radius:10px; padding:12px 16px; margin-bottom:20px; font-size:14px;">
+    📋 <b>This is a read-only snapshot</b> — charts and review only. To actually move
+    mail or unsubscribe, run <code style="background:#fff3cd; padding:1px 5px; border-radius:4px;">python app.py</code>
+    for the interactive app (checkboxes, bulk actions, group-by-sender).
+  </div>
   <div class="cards">
     <div class="card"><div class="n">{total}</div><div class="l">emails screened</div></div>
     <div class="card"><div class="n" style="color:#2e7d32">{good_in_junk}</div><div class="l">good mail stuck in Junk</div></div>

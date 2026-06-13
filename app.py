@@ -167,6 +167,9 @@ PAGE = """<!DOCTYPE html>
     <button class="move-btn" id="moveBtn" onclick="doMove()">Move selected (0)</button>
     <button class="unsub-btn" id="unsubBtn" onclick="doUnsub()">Unsubscribe selected (0)</button>
     <button id="grpBtn" style="background:#37474f;color:#fff" onclick="toggleGroup()">Group by sender</button>
+    <button style="background:#eceff1" onclick="selectAllVisible()">Select all shown</button>
+    <button style="background:#eceff1" onclick="clearSel()">Clear</button>
+    <span style="font-size:11px;color:#888">tip: shift-click a checkbox to select a range</span>
   </div>
 </header>
 <div class="wrap">
@@ -184,6 +187,7 @@ const SUGGEST = {legit_important:'inbox', legit_promotional:'inbox', spam:'junk'
 const CATCOLOR = {legit_important:'#2e7d32', legit_promotional:'#1565c0', spam:'#ef6c00', phishing:'#c62828'};
 function colorByCat(c){ return CATCOLOR[c] || '#999'; }
 let DATA = [], CATS = [], sortK = 'action', sortDir = 1, grouped = false;
+let lastIdx = null, lastVisible = [];   // for shift-click range selection
 const sel = new Set();
 
 function esc(s){ return (s||'').replace(/[&<>"]/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m])); }
@@ -269,11 +273,12 @@ async function groupUnsub(addr){
 
 function renderTable(){
   const tb = document.querySelector('#tbl tbody');
-  tb.innerHTML = visible().map(r=>{
+  lastVisible = visible();
+  tb.innerHTML = lastVisible.map((r,i)=>{
     const act = actionOf(r), mv = act.startsWith('MOVE');
     const opts = CATS.map(c=>`<option ${c===r.category?'selected':''}>${c}</option>`).join('');
     return `<tr class="${r._done?'done':''}">
-      <td><input type="checkbox" ${sel.has(r.message_id)?'checked':''} ${r._done?'disabled':''} onclick="pick('${r.message_id}',this.checked)"></td>
+      <td><input type="checkbox" ${sel.has(r.message_id)?'checked':''} ${r._done?'disabled':''} onclick="pick(event,${i})"></td>
       <td class="${mv?'move':'keep'}">${mv?esc(act):'keep'}</td>
       <td><select class="catsel" onchange="recat('${r.message_id}',this.value)">${opts}</select></td>
       <td>${esc(r.confidence)}</td>
@@ -295,7 +300,20 @@ function counts(){
   unsubBtn.textContent=`Unsubscribe selected (${u})`; unsubBtn.disabled=!u;
 }
 
-function pick(id,on){ on?sel.add(id):sel.delete(id); counts(); }
+function pick(ev, idx){
+  const r = lastVisible[idx]; if(!r || r._done) return;
+  const on = ev.target.checked;
+  if(ev.shiftKey && lastIdx!==null){           // select/deselect the whole range
+    const a=Math.min(lastIdx,idx), b=Math.max(lastIdx,idx);
+    for(let i=a;i<=b;i++){ const rr=lastVisible[i]; if(rr && !rr._done){ on?sel.add(rr.message_id):sel.delete(rr.message_id); } }
+  } else {
+    on?sel.add(r.message_id):sel.delete(r.message_id);
+  }
+  lastIdx = idx;
+  renderTable();
+}
+function selectAllVisible(){ visible().forEach(r=>{ if(!r._done) sel.add(r.message_id); }); render(); }
+function clearSel(){ sel.clear(); lastIdx=null; render(); }
 function toggleAll(cb){ visible().forEach(r=>{ if(r._done) return; cb.checked?sel.add(r.message_id):sel.delete(r.message_id); }); render(); }
 
 async function recat(id,cat){

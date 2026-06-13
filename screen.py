@@ -210,8 +210,10 @@ def main() -> None:
     if args.unsubscribe:
         do_unsubscribe(provider, emails)
     if not (args.move or args.unsubscribe):
-        print("Report-only mode. Review the dashboard, then re-run with "
-              "--move and/or --unsubscribe to apply changes.")
+        print("\nReport-only mode (the dashboard that just opened is read-only).")
+        print("To ACT on this — move mail, unsubscribe, group by sender — run:")
+        print("    python app.py")
+        print("Or bulk from the CLI: python screen.py --move --unsubscribe")
 
 
 if __name__ == "__main__":

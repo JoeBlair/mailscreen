@@ -199,6 +199,11 @@ on a normalized email dict. Adding a new mailbox = implementing one class:
   (Gmail API; "Junk" is the `SPAM` label, moves are label edits). Selecting
   `--provider gmail` runs but raises a clear "not built yet" message.
 
+## Understanding the code
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the stack, the layer diagram, and the
+end-to-end data flow — plus a suggested reading order.
+
 ## Files
 
 | File | Purpose |
