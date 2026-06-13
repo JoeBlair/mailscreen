@@ -45,6 +45,12 @@ email domain, generic greetings, requests for passwords/payment/gift cards, look
 domains, "you won"/"unclaimed funds", threats. When something looks like phishing, prefer
 phishing over spam.
 
+Some emails include an "auth:" line with the results of the receiving server's
+anti-spoofing checks (SPF / DKIM / DMARC) and whether the Reply-To address is on a
+different domain than the sender. SPF/DKIM/DMARC = "fail" (especially DMARC fail) and a
+mismatched reply-to domain are strong indicators of spoofing/phishing — weight them
+heavily. Conversely, "pass" on all three is mild evidence a brand email is genuine.
+
 Return your answer strictly in the requested JSON schema. The "ref" field MUST echo back
 the integer ref you were given for each email, in the same order."""
 
@@ -76,13 +82,23 @@ def _render_batch(emails: list[dict], start: int) -> str:
     lines = []
     for i, e in enumerate(emails):
         ref = start + i
-        lines.append(
-            f"--- ref {ref} ---\n"
-            f"currently_in: {e['folder']}\n"
-            f"from: {e['sender_name']} <{e['sender_addr']}>\n"
-            f"subject: {e['subject']}\n"
-            f"preview: {e['preview']}"
-        )
+        block = [
+            f"--- ref {ref} ---",
+            f"currently_in: {e['folder']}",
+            f"from: {e['sender_name']} <{e['sender_addr']}>",
+            f"subject: {e['subject']}",
+        ]
+        auth = []
+        if e.get("spf") or e.get("dkim") or e.get("dmarc"):
+            auth.append(
+                f"spf={e.get('spf') or '?'} dkim={e.get('dkim') or '?'} dmarc={e.get('dmarc') or '?'}"
+            )
+        if e.get("reply_mismatch"):
+            auth.append("reply-to on a different domain than sender")
+        if auth:
+            block.append("auth: " + "; ".join(auth))
+        block.append(f"preview: {e['preview']}")
+        lines.append("\n".join(block))
     return "\n\n".join(lines)
 
 

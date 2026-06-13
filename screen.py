@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 
 import providers
 import classifier
+import engine
 import visualize
 
 load_dotenv()
@@ -170,7 +171,15 @@ def main() -> None:
                     help="one-click unsubscribe from promotional mail (asks first)")
     ap.add_argument("--provider", default="outlook",
                     help="mailbox to screen: outlook (default) | gmail")
+    ap.add_argument("--no-cache", action="store_true",
+                    help="re-classify everything, ignoring the cache")
     args = ap.parse_args()
+
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        raise SystemExit(
+            "ANTHROPIC_API_KEY is not set. Copy .env.example to .env and add your key "
+            "(see SETUP.md). Get one at https://console.anthropic.com/settings/keys"
+        )
 
     provider = providers.get_provider(args.provider)
     provider.authenticate()
@@ -185,8 +194,8 @@ def main() -> None:
         print("No messages found.")
         return
 
-    print("Classifying with Claude...")
-    emails = classifier.classify_all(emails)
+    print("Triaging (rules -> cache -> Claude)...")
+    emails = engine.triage(emails, use_cache=not args.no_cache)
 
     path = write_report(emails)
     print_summary(emails)

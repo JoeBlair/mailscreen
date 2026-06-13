@@ -130,6 +130,34 @@ Press Ctrl-C in the terminal to stop the server.
 - **Tuning:** edit the rubric in `classifier.py` (`SYSTEM_PROMPT`) to match how
   you personally draw the spam / promotional / important lines.
 
+## Rules — it learns your decisions
+
+Once you've judged a sender, you shouldn't have to again. Saved rules force a
+sender (or whole domain) to a category, and they take priority over the AI on
+every future run — so a sender you've ruled is never re-classified (and never
+costs an API call).
+
+You create rules two ways:
+
+- **In the web app** — switch to **Group by sender**, then click **Always Inbox**
+  / **Always Junk** on a sender. That saves the rule *and* moves their existing
+  mail immediately. (Bulk **Unsub all** is there too.)
+- **From the CLI:**
+  ```bash
+  python rules.py allow newsletter@strava.com     # always Inbox
+  python rules.py block @spammydomain.com          # always Junk (whole domain)
+  python rules.py add deals@groupon.com legit_promotional
+  python rules.py list
+  python rules.py remove @groupon.com
+  ```
+
+Rules live in `rules.json` (gitignored — your personal data). Exact-address
+rules beat domain rules.
+
+**Caching:** classifications are cached by message, so re-running only sends
+genuinely new mail to Claude — repeat runs are nearly free. Force a fresh pass
+with `python screen.py --no-cache`.
+
 ## Privacy
 
 This is a self-hosted tool — it runs entirely on your machine with your own
@@ -177,8 +205,10 @@ on a normalized email dict. Adding a new mailbox = implementing one class:
 |------|---------|
 | [providers.py](providers.py) | Provider abstraction + factory (Outlook built, Gmail stub) |
 | [auth.py](auth.py) | Microsoft device-code login + token cache |
-| [graph_client.py](graph_client.py) | Low-level Microsoft Graph calls (used by OutlookProvider) |
+| [graph_client.py](graph_client.py) | Low-level Microsoft Graph calls + unsubscribe/auth signals |
 | [classifier.py](classifier.py) | Batched Claude Haiku classification + rubric |
-| [screen.py](screen.py) | Orchestrator: fetch → classify → report → (move/unsubscribe) |
+| [rules.py](rules.py) | Saved allow/block rules (learns your decisions) + CLI |
+| [engine.py](engine.py) | Triage: rules → cache → Claude |
+| [screen.py](screen.py) | Orchestrator: fetch → triage → report → (move/unsubscribe) |
 | [visualize.py](visualize.py) | Static HTML dashboard from a report |
 | [app.py](app.py) | Interactive local web app: pick rows & act |

@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 
 import providers
+import rules
 import screen  # reuse _log_unsubscribe / REPORT_DIR
 from classifier import CATEGORIES
 
@@ -106,6 +107,21 @@ def api_recategorize():
     return jsonify(ok=False), 400
 
 
+@app.post("/api/rule")
+def api_rule():
+    """Body: {match, category}. Saves a permanent rule for a sender/domain."""
+    d = request.json
+    m, c = d.get("match"), d.get("category")
+    if not m or c not in CATEGORIES:
+        return jsonify(ok=False), 400
+    rules.add(m, c)
+    # reflect immediately in the in-memory rows for this sender
+    for r in STATE["rows"].values():
+        if (r.get("sender_addr") or "").lower() == m.lower():
+            r["category"] = c
+    return jsonify(ok=True)
+
+
 @app.get("/")
 def index():
     return PAGE
@@ -150,9 +166,11 @@ PAGE = """<!DOCTYPE html>
     <select id="unsubf"><option value="">Unsub: any</option><option value="any">Can unsubscribe</option><option value="one-click">One-click</option></select>
     <button class="move-btn" id="moveBtn" onclick="doMove()">Move selected (0)</button>
     <button class="unsub-btn" id="unsubBtn" onclick="doUnsub()">Unsubscribe selected (0)</button>
+    <button id="grpBtn" style="background:#37474f;color:#fff" onclick="toggleGroup()">Group by sender</button>
   </div>
 </header>
 <div class="wrap">
+  <div id="senders" style="display:none"></div>
   <table id="tbl"><thead><tr>
     <th><input type="checkbox" id="selall" onclick="toggleAll(this)"></th>
     <th data-k="action">Action</th><th data-k="category">Category</th><th data-k="confidence">Conf</th>
@@ -163,7 +181,9 @@ PAGE = """<!DOCTYPE html>
 <div id="toast"></div>
 <script>
 const SUGGEST = {legit_important:'inbox', legit_promotional:'inbox', spam:'junk', phishing:'junk'};
-let DATA = [], CATS = [], sortK = 'action', sortDir = 1;
+const CATCOLOR = {legit_important:'#2e7d32', legit_promotional:'#1565c0', spam:'#ef6c00', phishing:'#c62828'};
+function colorByCat(c){ return CATCOLOR[c] || '#999'; }
+let DATA = [], CATS = [], sortK = 'action', sortDir = 1, grouped = false;
 const sel = new Set();
 
 function esc(s){ return (s||'').replace(/[&<>"]/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m])); }
@@ -193,7 +213,61 @@ function unsubCell(r){
   return '<span class="keep">via email</span>';
 }
 
-function render(){
+function render(){ grouped ? renderSenders() : renderTable(); }
+
+function toggleGroup(){
+  grouped = !grouped;
+  grpBtn.textContent = grouped ? 'Show messages' : 'Group by sender';
+  document.getElementById('senders').style.display = grouped ? 'block' : 'none';
+  document.getElementById('tbl').style.display = grouped ? 'none' : 'table';
+  render();
+}
+
+function renderSenders(){
+  const groups = {};
+  visible().forEach(r=>{ (groups[r.sender_addr] ||= {addr:r.sender_addr, name:r.sender_name, rows:[]}).rows.push(r); });
+  const arr = Object.values(groups).sort((a,b)=>b.rows.length-a.rows.length);
+  document.getElementById('senders').innerHTML =
+    `<table><thead><tr><th>#</th><th>Sender</th><th>Mix</th><th>Unsub</th><th>Bulk action (saves a rule)</th></tr></thead><tbody>` +
+    arr.map(g=>{
+      const cc={}; g.rows.forEach(r=>cc[r.category]=(cc[r.category]||0)+1);
+      const mix = Object.entries(cc).map(([c,n])=>`<span class="pill" style="background:${colorByCat(c)}">${c.replace('legit_','')} ${n}</span>`).join(' ');
+      const oc = g.rows.some(r=>r.unsubscribe==='one-click' && r.category!=='phishing');
+      const a = esc(g.addr);
+      return `<tr><td>${g.rows.length}</td>
+        <td>${esc(g.name)||a}<br><span class="reason">${a}</span></td>
+        <td>${mix}</td><td>${oc?'⚡':'—'}</td>
+        <td><button class="move-btn" onclick="groupRule('${a}','legit_important')">Always Inbox</button>
+            <button style="background:#777;color:#fff" onclick="groupRule('${a}','spam')">Always Junk</button>
+            ${oc?`<button class="unsub-btn" onclick="groupUnsub('${a}')">Unsub all</button>`:''}</td></tr>`;
+    }).join('') + `</tbody></table>`;
+}
+
+async function groupRule(addr, category){
+  const dest = SUGGEST[category];
+  const grp = DATA.filter(r=>r.sender_addr===addr && !r._done);
+  const toMove = grp.filter(r=>r.current_folder!==dest).length;
+  if(!confirm(`Always treat ${addr} as "${category.replace('legit_','')}"?\\nSaves a permanent rule and moves ${toMove} message(s) now.`)) return;
+  await fetch('/api/rule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({match:addr,category})});
+  grp.forEach(r=>r.category=category);
+  const moves = grp.filter(r=>r.current_folder!==dest).map(r=>({id:r.message_id,dest}));
+  if(moves.length){
+    const res = await (await fetch('/api/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({moves})})).json();
+    res.forEach(x=>{ if(x.ok){ const r=DATA.find(y=>y.message_id===x.id); r.current_folder=dest; } });
+  }
+  toast(`Rule saved for ${addr} · moved ${moves.length}`); render();
+}
+
+async function groupUnsub(addr){
+  const ids = DATA.filter(r=>r.sender_addr===addr && !r._done && r.unsubscribe==='one-click' && r.category!=='phishing').map(r=>r.message_id);
+  if(!ids.length){ toast('No one-click unsubscribe for this sender'); return; }
+  if(!confirm(`Unsubscribe from ${addr} (${ids.length} message(s))?`)) return;
+  const res = await (await fetch('/api/unsubscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids})})).json();
+  let ok=0; res.forEach(x=>{ if(x.ok){ ok++; const r=DATA.find(y=>y.message_id===x.id); r._done=true; } });
+  toast(`Unsubscribed ${ok}/${res.length} (logged)`); render();
+}
+
+function renderTable(){
   const tb = document.querySelector('#tbl tbody');
   tb.innerHTML = visible().map(r=>{
     const act = actionOf(r), mv = act.startsWith('MOVE');

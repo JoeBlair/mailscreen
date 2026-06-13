@@ -33,6 +33,40 @@ def _extract_unsub(headers: list[dict] | None) -> tuple[str, str, bool]:
     return url, mailto, one_click
 
 
+def _domain(addr: str) -> str:
+    return addr.split("@", 1)[1].lower() if addr and "@" in addr else ""
+
+
+def _extract_signals(headers: list[dict] | None, from_addr: str) -> dict:
+    """Cheap anti-spoofing signals from headers: SPF/DKIM/DMARC + reply-to domain.
+
+    Failed auth and a reply-to on a different domain than the sender are strong
+    phishing tells; we surface them so the classifier can weight them.
+    """
+    hmap: dict[str, str] = {}
+    for h in headers or []:
+        hmap.setdefault((h.get("name") or "").lower(), h.get("value") or "")
+    ar = hmap.get("authentication-results", "").lower()
+
+    def result(mech: str) -> str:
+        m = re.search(mech + r"=(\w+)", ar)
+        return m.group(1) if m else ""
+
+    from_dom = _domain(from_addr)
+    reply_match = re.search(r"[\w.+-]+@([\w.-]+)", hmap.get("reply-to", ""))
+    reply_dom = reply_match.group(1).lower() if reply_match else ""
+    mismatch = bool(
+        reply_dom and from_dom
+        and not (reply_dom.endswith(from_dom) or from_dom.endswith(reply_dom))
+    )
+    return {
+        "spf": result("spf"),
+        "dkim": result("dkim"),
+        "dmarc": result("dmarc"),
+        "reply_mismatch": mismatch,
+    }
+
+
 def fetch_folder(token: str, folder: str, limit: int | None = None) -> list[dict]:
     """Return messages from a well-known folder (folder = 'inbox' or 'junk')."""
     well_known = FOLDERS[folder]
@@ -48,20 +82,23 @@ def fetch_folder(token: str, folder: str, limit: int | None = None) -> list[dict
         data = resp.json()
         for m in data.get("value", []):
             sender = (m.get("from") or {}).get("emailAddress") or {}
-            unsub_url, unsub_mailto, one_click = _extract_unsub(m.get("internetMessageHeaders"))
+            sender_addr = sender.get("address", "")
+            headers = m.get("internetMessageHeaders")
+            unsub_url, unsub_mailto, one_click = _extract_unsub(headers)
             out.append(
                 {
                     "id": m["id"],
                     "folder": folder,
                     "subject": m.get("subject") or "(no subject)",
                     "sender_name": sender.get("name", ""),
-                    "sender_addr": sender.get("address", ""),
+                    "sender_addr": sender_addr,
                     "preview": (m.get("bodyPreview") or "")[:400],
                     "received": m.get("receivedDateTime", ""),
                     "is_read": m.get("isRead", False),
                     "unsub_url": unsub_url,
                     "unsub_mailto": unsub_mailto,
                     "unsub_oneclick": one_click,
+                    **_extract_signals(headers, sender_addr),
                 }
             )
             if limit and len(out) >= limit:
